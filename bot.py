@@ -100,6 +100,8 @@ async def main():
 
     tasks.append(asyncio.create_task(token_refresh(broadcasters)))
     tasks.append(asyncio.create_task(disk_space_monitor()))
+    tasks.append(asyncio.create_task(poll_listener()))
+    tasks.append(asyncio.create_task(poll_worker()))
 
     print("[BOT] All broadcasters connected. Running...")
     logger.info("[BOT] All broadcasters connected. Running...")
