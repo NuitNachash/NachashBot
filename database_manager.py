@@ -8,6 +8,7 @@ from functools import partial
 from datetime import datetime, timezone
 from config import *
 from twitch_api import get_chatters
+from datetime import timedelta
 
 pool = None
 
@@ -274,13 +275,13 @@ async def get_current_uptime(broadcaster_id):
 #async def  get_all_commands(broadcaster_id):
     
 
-async def get_broadcaster_prefix(broadcaster_id):
-    async with pool.acquire() as conn:
-        row = await conn.fetchrow("""
-            SELECT command_prefix FROM broadcasters
-            WHERE broadcaster_id = $1
-        """, broadcaster_id)
-        return row["command_prefix"] if row else "$"
+#async def get_broadcaster_prefix(broadcaster_id):
+#    async with pool.acquire() as conn:
+#        row = await conn.fetchrow("""
+#            SELECT command_prefix FROM broadcasters
+#            WHERE broadcaster_id = $1
+#        """, broadcaster_id)
+#        return row["command_prefix"] if row else "$"
 
 async def set_broadcaster_prefix(broadcaster_id, prefix):
     async with pool.acquire() as conn:
@@ -390,3 +391,49 @@ async def set_broadcaster_prefix(broadcaster_id, prefix):
             "UPDATE broadcasters SET command_prefix = $2 WHERE broadcaster_id = $1",
             broadcaster_id, prefix)
     prefix_cache[broadcaster_id] = prefix
+
+# Database methods for automatic polling for 24/7
+
+async def claim_pending_polls():
+    async with pool.acquire() as conn:
+        return await conn.fetch("""
+            UPDATE poll_requests SET status = 'processing', updated_at = NOW()
+            WHERE id IN (SELECT id FROM poll_requests
+                         WHERE status = 'pending'
+                         ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 10)
+            RETURNING *""")
+
+async def reset_stuck_polls():   # crash recovery
+    async with pool.acquire() as conn:
+        await conn.execute("UPDATE poll_requests SET status = 'failed' WHERE status = 'processing'")
+
+async def finish_poll_request(req_id, status, twitch_poll_id=None, error=None, result=None):
+    async with pool.acquire() as conn:
+        await conn.execute("""
+            UPDATE poll_requests
+            SET status = $2, 
+            twitch_poll_id = COALESCE($3, twitch_poll_id),
+            error = $4, 
+            result = $5, 
+            updated_at = NOW()
+            WHERE id = $1""", req_id, status, twitch_poll_id, error, result)
+
+async def save_poll_result(twitch_poll_id, result_json):
+    async with pool.acquire() as conn:
+        await conn.execute("""UPDATE poll_requests SET status = 'ended', result = $2, updated_at = NOW()
+            WHERE twitch_poll_id = $1""", twitch_poll_id, result_json)
+
+async def claim_pending_polls():
+    async with pool.acquire() as conn:
+        await conn.execute("""
+            UPDATE poll_requests SET status = 'expired', updated_at = NOW()
+            WHERE status = 'pending' AND created_at < NOW() - $1::interval
+        """, POLL_MAX_AGE)
+
+        return await conn.fetch("""
+            UPDATE poll_requests SET status = 'processing', updated_at = NOW()
+            WHERE id IN (SELECT id FROM poll_requests
+                         WHERE status = 'pending'
+                           AND created_at >= NOW() - $1::interval
+                         ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 10)
+            RETURNING *""", POLL_MAX_AGE)
