@@ -48,9 +48,28 @@ def format_uptime(td):
 	return " ".join(parts)
 
 def format_watchtime(live_seconds):
-	hours, remainder = divmod(live_seconds, 3600)
-	minutes, seconds = divmod(remainder, 60)
-	return f"{hours}h {minutes}m {seconds}s"
+	# month = 2592000
+	# year = 31536000
+	# day = 86400
+	if (live_seconds > 31536000):
+		years, remainder = divmod(live_seconds, 31536000)
+		months, remainder = divmod(remainder, 2592000)
+		days, remainder = divmod(remainder, 86400)
+		return f"{years} years {months} months {days} days"
+	elif (live_seconds > 2592000):
+		months, remainder = divmod(live_seconds, 2592000)
+		days, remainder = divmod(remainder, 86400)
+		hours, remainder = divmod(remainder, 3600)
+		return f"{months} months {days} days {hours} hours"
+	elif (live_seconds > 86400): 
+		days, remainder = divmod(live_seconds, 86400)
+		hours, remainder = divmod(remainder, 3600)
+		minutes, seconds = divmod(remainder, 60)
+		return f"{days} days {hours} hours {minutes} minutes"
+	else: 
+		hours, remainder = divmod(live_seconds, 3600)
+		minutes, seconds = divmod(remainder, 60)
+		return f"{hours}h {minutes}m {seconds}s"
 
 def time_ago(timestamp):
 	msg_time = datetime.fromisoformat(
@@ -314,25 +333,31 @@ async def handle_ban(broadcaster_id, parts, is_mod, app_access_token, message_id
 				await reply(broadcaster_id, f"Failed to ban {target}.", app_access_token, message_id)
 
 @safe_command
-async def handle_create_poll(broadcaster_id, parts, is_mod, app_access_token, message_id=None, prefix='$'):
-	if not is_mod:
-		return
+async def handle_create_poll(broadcaster_id, parts, is_mod, is_broadcaster, app_access_token, message_id=None, prefix='$'):
+	logger.debug(f"[Poll] handle_create_poll called")
+	#if not is_mod and not is_broadcaster:
+	#	return
 	if len(parts) < 2:
 		await reply(broadcaster_id, f"Usage: {prefix}createpoll <duration> <title> | <choice1> | <choice2>", app_access_token, message_id)
 		return
 	try:
+		logger.debug("[Poll] try loop initiated")
 		duration = int(parts[1])
+		logger.debug(f"[Poll] poll for {duration}")
 		rest= " ".join(parts[2:])
+		logger.debug(f"[Poll] {rest}")
 		segments = [s.strip() for s in rest.split("|")]
 		title = segments[0]
 		choices = [{"title": c} for c in segments[1:]]
 		if len(choices) < 2:
 			await reply(broadcaster_id, "Need at least 2 choices.", app_access_token, message_id)
 			return
+		b = await get_broadcaster(broadcaster_id)
+		logger.debug(f"[Poll] Request poll: {title} for {duration} with choices {choices} on channel {b['broadcaster_name']}")
 		url = "https://api.twitch.tv/helix/polls"
 		headers = {
 			"Client-ID": CLIENT_ID,
-			"Authorization": f"Bearer {app_access_token}",
+			"Authorization": f"Bearer {b['user_access_token']}",
 			"Content-Type": "application/json"
 		}
 		payload = {
@@ -348,6 +373,7 @@ async def handle_create_poll(broadcaster_id, parts, is_mod, app_access_token, me
 					await reply(broadcaster_id, f"Poll created: {title}", app_access_token, message_id)
 				else:
 					text = await resp.text()
+					logger.error(f"[Poll] {resp.status}: {text}")
 					await reply(broadcaster_id, f"Failed to create poll: {title}", app_access_token, message_id)
 	except Exception as e:
 		await reply(broadcaster_id, "Error creating poll.", app_access_token, message_id)
@@ -603,7 +629,7 @@ async def route_command(row, parts, broadcaster_id, is_mod, is_vip, is_broadcast
 	elif command_name == "$ban":
 		await handle_ban(broadcaster_id, parts, app_access_token, message_id, prefix)
 	elif command_name == "$createpoll":
-		await handle_create_poll(broadcaster_id, parts, app_access_token, message_id, prefix)
+		await handle_create_poll(broadcaster_id, parts, is_mod, is_broadcaster, app_access_token, message_id, prefix)
 	elif command_name == "$addcom":
 		await handle_addcom(broadcaster_id, parts, app_access_token, message_id, prefix)
 	elif command_name == "$editcom":
