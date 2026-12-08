@@ -19,7 +19,7 @@ KEEPALIVE_TIMEOUT = 30  # seconds before assuming connection is dead
 async def subscribe_to_event(session, session_id, event_type, broadcaster_id, moderator_id, app_access_token, bot_access_token, user_access_token):
 	url = "https://api.twitch.tv/helix/eventsub/subscriptions"
 
-	token = bot_access_token
+	token = user_access_token if event_type.startswith("channel.poll") else bot_access_token
 
 	headers = {
 		"Client-ID": CLIENT_ID,
@@ -62,6 +62,7 @@ async def handle_message(message, broadcaster_id, moderator_id, app_access_token
 				await subscribe_to_event(session, session_id, "channel.chat.message", broadcaster_id, moderator_id, app_access_token, bot_access_token, user_access_token),
 				await subscribe_to_event(session, session_id, "stream.online", broadcaster_id, moderator_id, app_access_token, bot_access_token, user_access_token),
 				await subscribe_to_event(session, session_id, "stream.offline", broadcaster_id, moderator_id, app_access_token, bot_access_token, user_access_token),
+				#await subscribe_to_event(session, session_id, "channel.poll.end", broadcaster_id, moderator_id, app_access_token, bot_access_token, user_access_token),
 			]
 		if not all(results):
 			await asyncio.sleep(5)
@@ -86,9 +87,10 @@ async def handle_message(message, broadcaster_id, moderator_id, app_access_token
 
 			# parse permissions from badges
 			badge_names = [b["set_id"] for b in badges]
-			is_mod = "moderator" in badge_names
+			is_mod = "moderator" in badge_names or "lead_moderator" in badge_names
 			is_vip = "vip" in badge_names
 			is_broadcaster = "broadcaster" in badge_names
+			logger.debug(f"[Permission] {username} is a {badge_names}")
 
 			# log into database
 			await upsert_user(user_id, username)
@@ -99,7 +101,7 @@ async def handle_message(message, broadcaster_id, moderator_id, app_access_token
 
 			# handle commands
 			if message_text.startswith(prefix):
-				#logger.info(f"[Cmd] handle command if=true")
+				logger.info(f"[Cmd] handle command if=true")
 				await handle_command(
 					message_text, 
 					user_id,
@@ -124,6 +126,10 @@ async def handle_message(message, broadcaster_id, moderator_id, app_access_token
 			await end_stream_session(broadcaster_id)
 			logger.info(f"[EventSub] {broadcaster_id} went offline")
 			is_live_ref[0] = False
+
+		elif event_type == "channel.poll.end":
+			await save_poll_result(event["id"], json.dumps(event["choices"]))
+			await reply(broadcaster_id, f"Poll '{event['title']}' ended. Winner: {best['title']} ({best['votes']} votes)", app_access_token, None)
 
 	elif msg_type == "session_keepalive":
 		pass  # connection is healthy
